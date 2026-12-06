@@ -1,4 +1,5 @@
-// Offline support: network-first for pages and the manifest, cache-first for hashed assets.
+// Offline support: pages and the manifest come from the network when it answers within a moment,
+// else from the cache; hashed assets always come from the cache.
 // Registered as sw.js?v=<build>, so every deploy installs afresh into its own cache.
 const BUILD = new URL(location.href).searchParams.get('v') || 'dev';
 const CACHE = 'nine-peaks-' + BUILD;
@@ -32,36 +33,46 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+// How long a page or the manifest may keep us waiting before the saved copy is used. A crawling
+// connection never fails outright, so without this the app would sit on a blank screen.
+const NET_WAIT = 2500;
+
+/** The network's copy, read to the end (a stalled body counts as slow too) and saved for next time. */
+function fromNetwork(req, key) {
+  return fetch(req).then(async (res) => {
+    const body = await res.arrayBuffer();
+    const copy = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    if (res.ok) await (await caches.open(CACHE)).put(key, copy.clone());
+    return copy;
+  });
+}
+
+/**
+ * Fresh when the network answers quickly; otherwise the saved copy at once, while the network
+ * keeps going in the background so the next visit is up to date.
+ */
+function freshOrSaved(e, key) {
+  const net = fromNetwork(e.request, key);
+  e.waitUntil(net.catch(() => {}));
+  e.respondWith(
+    caches.match(key, { ignoreVary: true }).then(async (saved) => {
+      if (!saved) return net;
+      if (self.navigator && self.navigator.onLine === false) return saved;
+      const slow = new Promise((r) => setTimeout(() => r(null), NET_WAIT));
+      const res = await Promise.race([net.catch(() => null), slow]);
+      return res && res.ok ? res : saved;
+    }),
+  );
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
 
-  if (req.mode === 'navigate') {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('./index.html', copy));
-          return res;
-        })
-        .catch(() => caches.match('./index.html')),
-    );
-    return;
-  }
+  if (req.mode === 'navigate') return freshOrSaved(e, './index.html');
 
-  // The manifest isn't hashed, so fetch it fresh when online (its id and colours can change).
-  if (new URL(req.url).pathname.endsWith('.webmanifest')) {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
-          return res;
-        })
-        .catch(() => caches.match(req, { ignoreVary: true })),
-    );
-    return;
-  }
+  // The manifest isn't hashed, so it is fetched fresh when the network allows (its id and colours can change).
+  if (new URL(req.url).pathname.endsWith('.webmanifest')) return freshOrSaved(e, './manifest.webmanifest');
 
   // Hashed files never vary, and a Vary: Origin header would stop crossorigin scripts matching.
   e.respondWith(
