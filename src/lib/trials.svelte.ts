@@ -2,7 +2,7 @@
 // a blunder made, kept to be faced again on the board. A demon is slain when you find the move.
 // Forced mates are played out to the end, the Elder answering for the other side.
 import { Chess, type Move } from 'chess.js';
-import { isMateScore, mateIn } from './analysis';
+import { isMateScore, mateIn, motifs } from './analysis';
 import { judge } from './drill';
 import { stopAnalysis } from './engine';
 import { game } from './game.svelte';
@@ -36,6 +36,34 @@ export interface Trial {
   status: Status;
   text: string;
   arrows: { from: string; to: string; color: string }[];
+}
+
+/** The kinds of lesson a demon teaches, by what its best move does. */
+export const THEMES: Record<string, string> = {
+  mate: 'Mates', fork: 'Forks', pin: 'Pins and skewers', sacrifice: 'Sacrifices', check: 'Checks', capture: 'Winning material', quiet: 'Quiet moves',
+};
+const themeCache = new Map<string, string>();
+
+/** What a demon's answer is about: a mate, a fork, a pin… or just the right quiet move. */
+export function themeOf(d: Demon): string {
+  const known = themeCache.get(d.id);
+  if (known) return known;
+  let t = 'quiet';
+  if (d.line?.length || isMateScore(d.score)) t = 'mate';
+  else {
+    try {
+      const c = new Chess(d.fen);
+      const m = c.move({ from: d.best.from, to: d.best.to, promotion: 'q' });
+      const ids = motifs(m, 0).map((x) => x.id);
+      t = ids.includes('fork') ? 'fork'
+        : ids.includes('pin') || ids.includes('skewer') ? 'pin'
+          : ids.includes('sacrifice') ? 'sacrifice'
+            : m.san.includes('+') ? 'check'
+              : m.captured ? 'capture' : 'quiet';
+    } catch { /* unreadable: left as quiet */ }
+  }
+  themeCache.set(d.id, t);
+  return t;
 }
 
 const KEY = 'nine-peaks-demons';
@@ -85,6 +113,16 @@ class Trials {
     if (!w.length) return null;
     const day = Math.floor(Date.now() / 86_400_000);
     return w[day % w.length];
+  }
+
+  /** A waiting demon of one theme (or any), the least tried first. */
+  pick(theme: string): Demon | null {
+    if (theme === 'any') return this.today();
+    const w = this.waiting.filter((d) => themeOf(d) === theme);
+    if (!w.length) return null;
+    const least = Math.min(...w.map((d) => d.tries));
+    const pool = w.filter((d) => d.tries === least);
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   /** Another unslain demon, the least tried first. */

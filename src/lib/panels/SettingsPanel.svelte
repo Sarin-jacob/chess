@@ -4,7 +4,7 @@
   import { randomName } from '../names';
   import { settings } from '../settings.svelte';
 
-  const toggles: { key: 'sound' | 'haptics' | 'particles' | 'coords' | 'outlines' | 'useStun' | 'view3d' | 'keepAwake' | 'evalBar' | 'glossary' | 'findItYourself'; label: string; hint: string }[] = [
+  const toggles: { key: 'sound' | 'haptics' | 'particles' | 'coords' | 'outlines' | 'useStun' | 'view3d' | 'keepAwake' | 'evalBar' | 'glossary' | 'findItYourself' | 'premoves' | 'bigBoard'; label: string; hint: string }[] = [
     { key: 'sound', label: 'Sound', hint: 'Wood knocks and temple bells' },
     { key: 'haptics', label: 'Haptics', hint: 'Vibrate on moves (supported phones)' },
     { key: 'particles', label: 'Weather', hint: 'Snow, embers, petals and friends' },
@@ -14,6 +14,8 @@
     { key: 'evalBar', label: 'Advantage bar', hint: 'Who is ahead, as the engine sees it, in pawns' },
     { key: 'glossary', label: 'Glossary in reviews', hint: 'Explain chess terms, with links to read more' },
     { key: 'findItYourself', label: 'Find it yourself', hint: 'At each turning point of a review, try the better move before the Elder shows it' },
+    { key: 'premoves', label: 'Premoves', hint: 'Queue your next move on the flat board while the opponent thinks; touch the board to cancel it' },
+    { key: 'bigBoard', label: 'Edge-to-edge board', hint: 'On phones, the board fills the full width of the screen' },
     { key: 'keepAwake', label: 'Keep screen awake', hint: 'Stops the phone dimming mid-match' },
     { key: 'useStun', label: 'Public STUN for LAN', hint: 'Helps devices find each other; needs internet' },
   ];

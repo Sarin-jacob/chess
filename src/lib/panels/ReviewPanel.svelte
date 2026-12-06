@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gameLink, shareLink } from '../share';
   // The Elder's Mirror: graded moves, an advantage graph and advice from a finished game.
   import { scoreText } from '../engine';
   import { game } from '../game.svelte';
@@ -49,6 +50,17 @@
   function showBest(p: PlyReview) {
     review.haltAt(p.ply);
     review.endRetry();
+  }
+
+  let linked = $state('');
+  /** A link that opens the game on another device, where the Elder reviews it afresh. */
+  async function linkOut() {
+    try {
+      if ((await shareLink(await gameLink(game.pgn()), 'Review this game with the Elder')) === 'copied') {
+        linked = 'Link copied';
+        setTimeout(() => (linked = ''), 1500);
+      }
+    } catch { /* cancelled */ }
   }
 
   let shared = $state('');
@@ -170,7 +182,8 @@
 
     <div class="row">
       <button onclick={() => downloadPgn(review.annotatedPgn(game.pgn(), game.history), `${game.id}-annotated`)} title="PGN with the Elder's grades and notes, for lichess and other apps">⤓ Annotated PGN</button>
-      <button onclick={share}>{shared || 'Share it'}</button>
+      <button onclick={share} title="The annotated PGN, to another app">{shared || 'Share it'}</button>
+      <button onclick={linkOut} title="A link that opens this game for review on another device">{linked || '🔗 Link'}</button>
     </div>
 
     {#if settings.glossary}

@@ -21,6 +21,12 @@ export interface SettingsData {
   glossary: boolean;
   /** In review walks, try the better move yourself before the Elder shows it. */
   findItYourself: boolean;
+  /** Queue your next move while the opponent is still thinking. */
+  premoves: boolean;
+  /** On phones: the board runs edge to edge. */
+  bigBoard: boolean;
+  /** The first-visit tour has been shown. */
+  toured: boolean;
   level: number;
   name: string;
   /** True while the name is one we generated rather than one the player typed. */
@@ -46,6 +52,9 @@ const DEFAULTS: SettingsData = {
   evalBar: false,
   glossary: true,
   findItYourself: true,
+  premoves: true,
+  bigBoard: false,
+  toured: false,
   level: 3,
   name: '',
   nameAuto: true,

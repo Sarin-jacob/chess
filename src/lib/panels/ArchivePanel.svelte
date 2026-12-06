@@ -4,10 +4,12 @@
   import { clearGames, deleteGame, listGames, saveGame, type GameRecord } from '../db';
   import { LEVEL_NAMES } from '../engine';
   import { openingOf } from '../openings';
-  import { trials } from '../trials.svelte';
+  import { themeOf, THEMES, trials } from '../trials.svelte';
+  import { accuracyLog } from '../review.svelte';
   import { game } from '../game.svelte';
   import { review } from '../review.svelte';
   import { downloadPgn } from '../pgn';
+  import { importPgnText } from '../share';
   import { REALMS, realmById } from '../realms';
 
   let { onopen, onreview }: { onopen: () => void; onreview: () => void } = $props();
@@ -82,50 +84,64 @@
 
   async function importPgn(e: Event) {
     importError = '';
-    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const chunks = text.split(/\n\s*\n(?=\[Event )/).filter((c) => c.trim());
-    let ok = 0;
-    for (const chunk of chunks) {
-      const c = new Chess();
-      try {
-        c.loadPgn(chunk);
-      } catch {
-        continue;
-      }
-      const h = c.getHeaders();
-      const now = Date.now();
-      await saveGame({
-        id: crypto.randomUUID?.() ?? String(now + ok),
-        mode: 'local',
-        realm: REALMS[Math.floor(Math.random() * REALMS.length)].id,
-        white: h.White ?? 'White',
-        black: h.Black ?? 'Black',
-        you: null,
-        pgn: c.pgn(),
-        fen: c.fen(),
-        moves: c.history().length,
-        result: (['1-0', '0-1', '1/2-1/2'].includes(h.Result) ? h.Result : '*') as GameRecord['result'],
-        reason: 'imported',
-        startedAt: now,
-        updatedAt: now - ok,
-      });
-      ok++;
-    }
-    if (!ok) importError = 'No readable games found in that file.';
-    (e.currentTarget as HTMLInputElement).value = '';
+    const saved = await importPgnText(await file.text());
+    if (!saved.length) importError = 'No readable games found in that file.';
+    input.value = '';
     refresh();
+  }
+
+  /** Pasted PGN from another site or app: saved, and a single game opens straight into the review. */
+  let pasting = $state(false);
+  let pasted = $state('');
+  async function addPasted() {
+    importError = '';
+    const saved = await importPgnText(pasted, 'pasted');
+    if (!saved.length) {
+      importError = 'That text has no game the Elder can read. Paste the whole PGN, moves included.';
+      return;
+    }
+    pasted = '';
+    pasting = false;
+    await refresh();
+    if (saved.length === 1 && saved[0].moves >= 2) reviewGame(saved[0]);
+  }
+  async function pasteFromClipboard() {
+    try {
+      pasted = await navigator.clipboard.readText();
+    } catch { /* the browser said no; the box is still there to paste into */ }
   }
 
   const stage = $derived(cultivation.stage);
   const slain = $derived(trials.demons.length - trials.waiting.length);
   const matchOn = $derived(game.active && !game.over && !game.study);
 
+  /** Demons waiting, by theme; the picker only appears when there is more than one kind. */
+  let theme = $state('any');
+  const themes = $derived.by(() => {
+    const n: Record<string, number> = {};
+    for (const d of trials.waiting) n[themeOf(d)] = (n[themeOf(d)] ?? 0) + 1;
+    return Object.entries(n).sort((a, b) => b[1] - a[1]);
+  });
   function faceToday() {
-    const d = trials.today();
+    const d = trials.pick(themes.some(([t]) => t === theme) ? theme : 'any');
     if (d) trials.face(d);
   }
+
+  // Progress: cultivation after each rated duel, and accuracy in each reviewed game.
+  let showProgress = $state(false);
+  const rated = $derived(showProgress ? cultivation.log.map((x) => x.rating) : []);
+  const accs = $derived(showProgress ? accuracyLog().map((x) => x.acc) : []);
+  function spark(values: number[], lo: number, hi: number) {
+    if (values.length < 2) return '';
+    const span = Math.max(1, hi - lo);
+    return values.map((v, i) => `${((i / (values.length - 1)) * 100).toFixed(1)},${(30 - ((v - lo) / span) * 28 - 1).toFixed(1)}`).join(' ');
+  }
+  const ratedLine = $derived(spark(rated, Math.min(...rated) - 20, Math.max(...rated) + 20));
+  const accLine = $derived(spark(accs, 0, 100));
+  const avg = (a: number[]) => Math.round(a.reduce((s, x) => s + x, 0) / Math.max(1, a.length));
 
   // Openings you've played, grouped by family, with how they went. Worked out only when opened.
   let showOpenings = $state(false);
@@ -170,9 +186,17 @@
       <b>Heart Demons</b>
       <small>{trials.demons.length ? `${trials.waiting.length} await · ${slain} slain` : 'Born from your mistakes when you review a game.'}</small>
     </div>
-    <button class="primary" onclick={faceToday} disabled={!trials.waiting.length || matchOn} title={matchOn ? 'Finish your match first' : 'A position from your own games where a better move was missed'}>
-      Face today's
-    </button>
+    <div class="face">
+      {#if themes.length > 1}
+        <select bind:value={theme} aria-label="Kind of demon">
+          <option value="any">Any</option>
+          {#each themes as [t, n]}<option value={t}>{THEMES[t]} ({n})</option>{/each}
+        </select>
+      {/if}
+      <button class="primary" onclick={faceToday} disabled={!trials.waiting.length || matchOn} title={matchOn ? 'Finish your match first' : 'A position from your own games where a better move was missed'}>
+        {theme === 'any' || themes.length < 2 ? "Face today's" : 'Face one'}
+      </button>
+    </div>
   </div>
 
   <div class="stats">
@@ -190,6 +214,26 @@
       </div>
     {/each}
   </div>
+
+  <details class="openings progress" bind:open={showProgress}>
+    <summary>Your progress</summary>
+    {#if rated.length >= 2 || accs.length >= 2}
+      {#if rated.length >= 2}
+        <figure>
+          <figcaption>Cultivation over {rated.length} rated duels · now {rated.at(-1)}, from {rated[0]}</figcaption>
+          <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Cultivation rating over time, from {rated[0]} to {rated.at(-1)}"><polyline points={ratedLine} /></svg>
+        </figure>
+      {/if}
+      {#if accs.length >= 2}
+        <figure>
+          <figcaption>Accuracy in {accs.length} reviewed games · last five {avg(accs.slice(-5))}%, all {avg(accs)}%</figcaption>
+          <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Accuracy per reviewed game, averaging {avg(accs)} percent"><polyline points={accLine} /></svg>
+        </figure>
+      {/if}
+    {:else}
+      <p class="note">Play the sect and review your games; your path shows here after a couple of each.</p>
+    {/if}
+  </details>
 
   <details class="openings" bind:open={showOpenings}>
     <summary>Openings you have walked</summary>
@@ -230,14 +274,32 @@
 
   <div class="row">
     <label class="btn">Import PGN<input type="file" accept=".pgn,text/plain" onchange={importPgn} hidden /></label>
+    <button onclick={() => { pasting = !pasting; if (pasting && !pasted) pasteFromClipboard(); }} aria-expanded={pasting}>Paste PGN</button>
     <button onclick={exportAll} disabled={!games.length}>Export all</button>
     <button onclick={wipe} disabled={!games.length}>Clear</button>
   </div>
+  {#if pasting}
+    <div class="paste">
+      <textarea bind:value={pasted} rows="5" placeholder="Paste a game in PGN, from lichess, chess.com or anywhere else" aria-label="PGN to add"></textarea>
+      <div class="row">
+        <button class="primary" onclick={addPasted} disabled={!pasted.trim()}>Add and review</button>
+        <button onclick={() => { pasting = false; pasted = ''; }}>Cancel</button>
+      </div>
+    </div>
+  {/if}
   {#if importError}<p class="error">{importError}</p>{/if}
   <p class="note">Games are stored only in this browser (IndexedDB).</p>
 </section>
 
 <style>
+  .face { display: flex; gap: 0.35rem; align-items: center; flex: none; }
+  .face select { max-width: 8.5rem; font: inherit; font-size: 0.8rem; padding: 0.35rem; border-radius: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--panel-border); }
+  .progress figure { margin: 0.5rem 0 0; }
+  .progress figcaption { font-size: 0.75rem; color: var(--muted); margin-bottom: 0.2rem; }
+  .progress svg { width: 100%; height: 48px; display: block; background: color-mix(in srgb, var(--bg1) 40%, transparent); border-radius: 6px; }
+  .progress polyline { fill: none; stroke: var(--accent); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+  .paste { display: grid; gap: 0.4rem; }
+  .paste textarea { width: 100%; box-sizing: border-box; font: 0.8rem ui-monospace, monospace; resize: vertical; background: color-mix(in srgb, var(--bg1) 60%, transparent); color: var(--ink); border: 1px solid var(--panel-border); border-radius: 8px; padding: 0.5rem; }
   section { display: grid; gap: 0.7rem; }
   .cult, .demons { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.7rem; border-radius: 10px; border: 1px solid var(--panel-border); background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .cult > div, .demons > div { display: grid; gap: 0.15rem; flex: 1; min-width: 0; }

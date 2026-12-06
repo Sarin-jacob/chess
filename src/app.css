@@ -86,3 +86,9 @@ h3 { font-family: 'Cinzel', serif; font-weight: 700; letter-spacing: 0.05em; }
 
 /* Full view on the flat board: nothing behind it may scroll or bounce. */
 html.locked, html.locked body { overflow: hidden; overscroll-behavior: none; }
+
+/* Phone layout choices from Settings. Edge to edge: the board takes the page's side margins. */
+@media (max-width: 520px) {
+  html.big-board .board-wrap { margin-inline: -16px; }
+  html.big-board .board-row.with-bar .board-wrap { margin-inline: 0 -16px; }
+}

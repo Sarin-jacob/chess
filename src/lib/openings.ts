@@ -123,6 +123,11 @@ const LINES: [string, string][] = [
   ['English Opening: Anglo-Indian Defence', 'c4 Nf6'],
 ];
 
+/** Named lines worth starting a game from (two moves or more), alphabetically. */
+export const PRACTICE: { name: string; moves: string }[] = LINES.filter(([, m]) => m.includes(' '))
+  .map(([name, moves]) => ({ name, moves }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 /** Position key: pieces and side to move. */
 const key = (fen: string) => fen.split(' ').slice(0, 2).join(' ');
 

@@ -19,9 +19,15 @@
     pieceSet?: string;
     legalFrom: (square: string) => Move[];
     onmove: (from: string, to: string, promotion?: string) => boolean;
+    /** Whose move may be queued while the other side thinks (premove). */
+    premovable?: Color | null;
+    /** The queued move, shown until it is played or dropped. */
+    premove?: { from: string; to: string } | null;
+    /** Queue a move, or drop the queued one with null. */
+    onpremove?: (m: { from: string; to: string } | null) => void;
   }
 
-  let { fen, orientation, movable, lastMove, check, hint = null, arrows = [], coords = true, outlines = true, pieceSet = 'staunton', legalFrom, onmove }: Props = $props();
+  let { fen, orientation, movable, lastMove, check, hint = null, arrows = [], coords = true, outlines = true, pieceSet = 'staunton', legalFrom, onmove, premovable = null, premove = null, onpremove }: Props = $props();
 
   const FILES = 'abcdefgh';
   const PIECES = $derived(pieceImages(pieceSet));
@@ -109,12 +115,54 @@
 
   function select(sq: string) {
     selected = sq;
-    dests = legalFrom(sq);
+    dests = movable ? legalFrom(sq) : reach(sq);
+  }
+
+  /**
+   * Squares a piece could reach once the opponent has moved, ignoring what stands in the way:
+   * anything may change before it is played, and an impossible premove is simply dropped.
+   */
+  function reach(sq: string): Move[] {
+    const p = pieces.get(sq);
+    if (!p) return [];
+    const f = FILES.indexOf(sq[0]);
+    const r = +sq[1] - 1;
+    const out: string[] = [];
+    const add = (df: number, dr: number) => {
+      const x = f + df;
+      const y = r + dr;
+      if (x >= 0 && x < 8 && y >= 0 && y < 8) out.push(FILES[x] + (y + 1));
+    };
+    const ray = (df: number, dr: number) => { for (let k = 1; k < 8; k++) add(df * k, dr * k); };
+    const kind = p[1];
+    if (kind === 'p') {
+      const dir = p[0] === 'w' ? 1 : -1;
+      add(0, dir);
+      if ((p[0] === 'w' && r === 1) || (p[0] === 'b' && r === 6)) add(0, 2 * dir);
+      add(-1, dir);
+      add(1, dir);
+    }
+    if (kind === 'n') for (const [a, b] of [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]]) add(a, b);
+    if (kind === 'b' || kind === 'q') for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) ray(a, b);
+    if (kind === 'r' || kind === 'q') for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) ray(a, b);
+    if (kind === 'k') {
+      for (const [a, b] of [[1, 1], [1, 0], [1, -1], [0, 1], [0, -1], [-1, 1], [-1, 0], [-1, -1]]) add(a, b);
+      if (sq === (p[0] === 'w' ? 'e1' : 'e8')) { add(2, 0); add(-2, 0); }
+    }
+    return out
+      .filter((to) => pieces.get(to)?.[0] !== p[0] || to !== sq)
+      .map((to) => ({ from: sq, to, color: p[0], isEnPassant: () => false }) as unknown as Move);
   }
 
   function attempt(from: string, to: string): boolean {
     const candidates = dests.filter((m) => m.to === to);
     if (!candidates.length) return false;
+    if (!movable) {
+      onpremove?.({ from, to });
+      selected = null;
+      dests = [];
+      return true;
+    }
     if (candidates.some((m) => m.promotion)) {
       promo = { from, to, color: candidates[0].color };
       return true;
@@ -135,9 +183,11 @@
     return squares[r * 8 + f];
   }
 
+  /** The side whose pieces can be picked up now: to move, or to queue a premove. */
+  const side = $derived(movable ?? premovable);
   function ownPiece(sq: string) {
     const p = pieces.get(sq);
-    return !!p && !!movable && p[0] === movable;
+    return !!p && !!side && p[0] === side;
   }
 
   function pointerdown(e: PointerEvent) {
@@ -145,12 +195,16 @@
     const sq = squareAt(e.clientX, e.clientY);
     if (!sq) return;
     if (e.button === 2) {
+      if (premove) onpremove?.(null);
       drawing = { from: sq, to: sq, color: markColor(e) };
       (e.target as Element).setPointerCapture?.(e.pointerId);
       return;
     }
     if (e.button > 0) return;
     marks = [];
+    // Touching the board while a premove waits takes it back (unless picking another).
+    if (premove && !movable) onpremove?.(null);
+    cursor = sq;
     if (selected && sq !== selected && dests.some((m) => m.to === sq)) {
       attempt(selected, sq);
       return;
@@ -204,6 +258,60 @@
     }
   }
 
+  // ---------- keyboard ----------
+  // Arrows walk a cursor over the board as it is drawn; Enter or Space does what a tap would.
+  let cursor = $state<string | null>(null);
+  let focused = $state(false);
+  const NAMES: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+  function describe(sq: string) {
+    const p = pieces.get(sq);
+    const what = p ? `${p[0] === 'w' ? 'white' : 'black'} ${NAMES[p[1]]}` : 'empty';
+    const extra = selected === sq ? ', picked up' : dests.some((m) => m.to === sq) ? ', can move here' : '';
+    return `${sq}, ${what}${extra}`;
+  }
+  const spoken = $derived(focused && cursor ? describe(cursor) : '');
+
+  function act(sq: string) {
+    if (promo) return;
+    if (premove && !movable) onpremove?.(null);
+    if (selected && sq !== selected && dests.some((m) => m.to === sq)) attempt(selected, sq);
+    else if (ownPiece(sq) && selected !== sq) select(sq);
+    else {
+      selected = null;
+      dests = [];
+    }
+  }
+
+  function keydown(e: KeyboardEvent) {
+    if (promo) {
+      const i = ['q', 'n', 'r', 'b'].indexOf(e.key.toLowerCase());
+      if (i >= 0) choosePromotion(promoPieces[i]);
+      else if (e.key === 'Escape') choosePromotion(null);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const at = cursor ?? selected ?? squares[orientation === 'w' ? 52 : 11];
+    if (step[e.key]) {
+      const i = squares.indexOf(at);
+      const x = Math.min(7, Math.max(0, (i % 8) + step[e.key][0]));
+      const y = Math.min(7, Math.max(0, Math.floor(i / 8) + step[e.key][1]));
+      cursor = squares[y * 8 + x];
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      cursor = at;
+      act(at);
+    } else if (e.key === 'Escape' && (selected || premove)) {
+      selected = null;
+      dests = [];
+      if (premove) onpremove?.(null);
+    } else return;
+    // Keys used here stay here, so the page doesn't also step through the move list.
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   function choosePromotion(p: string | null) {
     const pr = promo;
     promo = null;
@@ -234,11 +342,19 @@
   const promoPieces = ['q', 'n', 'r', 'b'];
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- A game board is a widget of its own: role=application, driven by the arrow keys. -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   class="board"
   class:outlines
   bind:this={boardEl}
+  tabindex="0"
+  role="application"
+  aria-label="Chess board. Arrow keys move around it; Enter picks a piece up and puts it down; Escape lets go."
+  aria-describedby="board-status"
+  onkeydown={keydown}
+  onfocus={() => (focused = true)}
+  onblur={() => (focused = false)}
   onpointerdown={pointerdown}
   onpointermove={pointermove}
   onpointerup={pointerup}
@@ -255,6 +371,8 @@
       class:sel={selected === sq}
       class:hover={hover === sq && dest}
       class:check={check === sq}
+      class:pre={premove && (premove.from === sq || premove.to === sq)}
+      class:cursor={focused && cursor === sq}
       class:hint={hint && (hint.from === sq || hint.to === sq)}
       data-sq={sq}
     >
@@ -264,7 +382,7 @@
         <div
           class="piece {piece[0]}"
           class:ghost={drag?.moved && drag.square === sq}
-          class:grab={movable && piece[0] === movable}
+          class:grab={side && piece[0] === side}
           data-piece-sq={sq}
           style:background-image="url({PIECES[piece]})"
         ></div>
@@ -299,6 +417,8 @@
     </div>
   {/if}
 </div>
+
+<p id="board-status" class="sr" aria-live="polite">{spoken}</p>
 
 {#if drag?.moved}
   <div
@@ -343,7 +463,8 @@
   .sq.last::before,
   .sq.sel::before,
   .sq.hint::before,
-  .sq.hover::before {
+  .sq.hover::before,
+  .sq.pre::before {
     content: '';
     position: absolute;
     inset: 0;
@@ -351,6 +472,11 @@
   .sq.last::before { background: var(--last); }
   .sq.sel::before { background: var(--hl); }
   .sq.hover::before { box-shadow: inset 0 0 0 4px var(--hl); }
+  .board:focus { outline: none; }
+  .board:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .sq.cursor { box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 5px rgb(0 0 0 / 0.35); z-index: 1; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+  .sq.pre::before { background: repeating-linear-gradient(45deg, rgb(120 160 255 / 0.45) 0 6px, rgb(120 160 255 / 0.25) 6px 12px); }
   .sq.hint::before { box-shadow: inset 0 0 0 4px var(--accent); animation: pulse 1.2s ease-in-out infinite; }
   .sq.check { background-image: radial-gradient(circle, var(--check) 0%, transparent 72%); }
   .rank, .file {

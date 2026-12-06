@@ -6,6 +6,7 @@
   import { decodeSignal, isReply, type Rival } from '../lan';
   import QrScanner from '../QrScanner.svelte';
   import { cultivation, SECT_STRENGTH } from '../cultivation.svelte';
+  import { PRACTICE } from '../openings';
   import { settings } from '../settings.svelte';
 
   let { joinCode = '' }: { joinCode?: string } = $props();
@@ -67,9 +68,12 @@
   const qrSvg = $derived(qrOf(inviteLink));
   const replyQr = $derived(qrOf(replyLink));
 
+  /** An opening to practise: the game starts with its moves already played. */
+  let from = $state('');
+
   function start() {
     game.leaveLan();
-    game.newGame({ mode, color, level: settings.level });
+    game.newGame({ mode, color, level: settings.level, from: mode === 'lan' ? '' : from });
   }
 
   async function run(fn: () => Promise<void>) {
@@ -222,6 +226,13 @@
         </select>
       </label>
       {#if mode !== 'lan'}
+        <label class="clock" title="Practise an opening: the game begins with its moves already on the board">
+          <span>Start from</span>
+          <select bind:value={from}>
+            <option value="">The usual position</option>
+            {#each PRACTICE as o}<option value={o.moves}>{o.name}</option>{/each}
+          </select>
+        </label>
         <label class="check"><input type="checkbox" bind:checked={settings.rules.hints} /> Allow hints</label>
         <label class="check"><input type="checkbox" bind:checked={settings.rules.undo} /> Allow takebacks</label>
       {/if}
@@ -357,15 +368,19 @@
   }
   .rules {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.45rem;
     margin: 0;
     padding: 0.6rem 0.75rem 0.7rem;
     border: 1px solid var(--panel-border);
     border-radius: 10px;
     font-size: 0.88rem;
+    /* Fieldsets grow to their widest child unless told not to; long opening names would push the page sideways. */
+    min-width: 0;
   }
   .rules legend { padding: 0 0.3rem; font: 600 0.78rem 'Cinzel', serif; color: var(--muted); letter-spacing: 0.08em; }
   .rules .clock { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+  .rules .clock span { flex: none; white-space: nowrap; }
   .rules select {
     background: color-mix(in srgb, var(--bg1) 60%, transparent);
     color: var(--ink);
@@ -373,6 +388,9 @@
     border-radius: 8px;
     padding: 0.3rem 0.5rem;
     font: inherit;
+    min-width: 0;
+    max-width: 70%;
+    text-overflow: ellipsis;
   }
   .rules select option { background: var(--bg1); color: var(--ink); }
   .rules .check { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }

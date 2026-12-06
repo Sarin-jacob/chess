@@ -2,6 +2,9 @@
   import { game } from '../game.svelte';
   import { downloadPgn } from '../pgn';
   import { review } from '../review.svelte';
+  import { settings } from '../settings.svelte';
+  import { boardPicture, gameLink, shareFile, shareLink } from '../share';
+  import { openingOf } from '../openings';
   import ReviewPanel from './ReviewPanel.svelte';
 
   let list = $state<HTMLOListElement>();
@@ -39,6 +42,45 @@
     else game.viewPly = ply === game.history.length ? null : ply;
   }
 
+  /** The opening on the board by name, while the game is still in known theory. */
+  const opening = $derived(game.history.length ? openingOf(game.history.slice(0, game.viewPly ?? undefined)).name : null);
+  /** Typing moves is for keyboards; on a touch screen the board is quicker, so the box stays out of the way. */
+  const keyboard = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+  let sharing = $state(false);
+
+  let typed = $state('');
+  let typeError = $state(false);
+  function submitTyped(e: SubmitEvent) {
+    e.preventDefault();
+    if (game.typeMove(typed)) {
+      typed = '';
+      typeError = false;
+    } else typeError = true;
+  }
+
+  let sent = $state('');
+  const flash = (t: string) => { sent = t; setTimeout(() => (sent = ''), 1800); };
+
+  /** A link that opens this game, ready for review, on any device. */
+  async function linkOut() {
+    try {
+      flash((await shareLink(await gameLink(game.pgn()), 'A game from the Nine Peaks')) === 'copied' ? 'Link copied' : '');
+    } catch { /* cancelled */ }
+  }
+
+  /** The position on the board as a picture. */
+  async function pictureOut() {
+    const m = game.shownMove;
+    const n = game.viewPly ?? game.history.length;
+    const header = (k: string) => game.pgn().match(new RegExp(`\\[${k} "([^"]*)"\\]`))?.[1];
+    const caption = `${header('White') ?? 'White'} vs ${header('Black') ?? 'Black'}`;
+    const sub = `${game.over && n === game.history.length ? `${game.result} · ${game.reason}` : `After move ${Math.ceil(n / 2)}`} · ${game.realm.name}`;
+    try {
+      const blob = await boardPicture(game.shownFen, { realm: game.realm, pieceSet: settings.pieceSet, orientation: game.orientation, last: m, caption, sub });
+      flash((await shareFile(new File([blob], `${game.id}.png`, { type: 'image/png' }), caption)) === 'saved' ? 'Picture saved' : '');
+    } catch { /* cancelled */ }
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(game.pgn());
@@ -58,6 +100,14 @@
     </button>
   {:else if game.active && !game.over && game.history.length >= 2}
     <p class="later">The Elder reviews a match once it is over.</p>
+  {/if}
+  {#if opening}<p class="opening" title="The opening on the board"><span class="hz">卷</span> {opening}</p>{/if}
+  {#if keyboard && game.movable && !review.walking}
+    <form class="type" onsubmit={submitTyped}>
+      <input bind:value={typed} oninput={() => (typeError = false)} placeholder="Type a move: e4, Nf3, O-O" aria-label="Type a move" aria-invalid={typeError} autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <button type="submit" disabled={!typed.trim()}>Play</button>
+    </form>
+    {#if typeError}<p class="later" role="alert">That move isn't legal here.</p>{/if}
   {/if}
   <ol class="moves" bind:this={list}>
     {#each pairs as p}
@@ -80,8 +130,17 @@
   </div>
   <div class="row">
     <button onclick={copy} disabled={!game.history.length}>{copied ? 'Copied!' : 'Copy PGN'}</button>
-    <button onclick={() => downloadPgn(game.pgn(), game.id)} disabled={!game.history.length}>Download PGN</button>
+    <button onclick={() => downloadPgn(game.pgn(), game.id)} disabled={!game.history.length} aria-label="Download PGN" title="Download PGN">⤓ PGN</button>
+    <button onclick={() => (sharing = !sharing)} disabled={!game.history.length} aria-expanded={sharing}>↗ Share</button>
   </div>
+  {#if sharing}
+    <div class="row">
+      <button onclick={() => { sharing = false; linkOut(); }} title="A link that opens this game, ready for review, on any device">🔗 As a link</button>
+      <button onclick={() => { sharing = false; pictureOut(); }} title="The position on the board as a picture">▣ As a picture</button>
+    </div>
+  {/if}
+
+  {#if sent}<p class="later" role="status">{sent}</p>{/if}
 </section>
 {/if}
 
@@ -109,5 +168,10 @@
   .review { display: flex; align-items: center; justify-content: center; gap: 0.4rem; }
   .review .hz { font-family: 'Ma Shan Zheng', serif; font-size: 1.2rem; line-height: 1; }
   .nav button, .row button { flex: 1; }
+  .opening { margin: 0; font-size: 0.8rem; color: var(--muted); font-style: italic; }
+  .opening .hz { font-family: 'Ma Shan Zheng', serif; font-style: normal; color: var(--accent); margin-right: 0.2rem; }
+  .type { display: flex; gap: 0.4rem; }
+  .type input { flex: 1; min-width: 0; font: inherit; padding: 0.4rem 0.6rem; border-radius: 8px; border: 1px solid var(--panel-border); background: color-mix(in srgb, var(--bg1) 55%, transparent); color: var(--ink); }
+  .type input[aria-invalid='true'] { border-color: #e5484d; }
   .later { margin: 0; text-align: center; font-size: 0.8rem; color: var(--muted); }
 </style>

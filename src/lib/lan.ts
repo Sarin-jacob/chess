@@ -57,6 +57,9 @@ export interface Rival {
 
 const RIVALS_KEY = 'frost-chess:rivals';
 
+/** The salutes duellists may send each other; anything else that arrives is ignored. */
+export const EMOTES = ['🙏 Respect', '👏 Well played', '😮 Oh!', '🤔 Hmm…', '😅 Oops', '🤝 Good game'];
+
 export function rivals(): Rival[] {
   try { return JSON.parse(localStorage.getItem(RIVALS_KEY) ?? '[]'); } catch { return []; }
 }

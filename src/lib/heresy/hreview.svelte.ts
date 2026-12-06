@@ -4,7 +4,7 @@
 import { grade, isBad, moveAccuracy, type Verdict } from '../analysis';
 import { scoreText } from '../engine';
 import type { HeresyRequest, HeresyResponse } from './heresy.worker';
-import { legalMoves, RULES, san, sqName, type Pos, type VariantId, type VMove } from './rules';
+import { inCheck, legalMoves, makeMove, RULES, san, sqName, type Pos, type Rules, type VariantId, type VMove } from './rules';
 
 type Color = 'w' | 'b';
 
@@ -21,8 +21,44 @@ export interface HPly {
   comment: string;
 }
 
-const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
-const NAME: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
+const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const NAME: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+/** What a path's own rule did to a bad move, when the board alone won't show it. */
+function ruleNote(before: Pos, after: Pos, m: VMove, rules: Rules): string {
+  const us = m.color;
+  const them = us === 'w' ? 'b' : 'w';
+  if (rules.devour && m.captured && m.piece !== 'k' && VALUE[m.captured] < VALUE[m.piece])
+    return ` The ${NAME[m.piece]} devoured a ${NAME[m.captured]} and became one.`;
+  if (rules.atomic && m.captured) {
+    // Which of your own pieces the blast took, besides the one that captured.
+    const lost: string[] = [];
+    before.board.forEach((x, i) => { if (x && x.c === us && x.k !== 'p' && x.k !== 'k' && i !== m.from && !after.board[i]) lost.push(x.k); });
+    lost.sort((a, b) => VALUE[b] - VALUE[a]);
+    if (lost.length) return ` The blast took your own ${NAME[lost[0]]}${lost.length > 1 ? ' and more' : ''} too.`;
+  }
+  if (rules.checksToWin && after.checks[them] === rules.checksToWin - 1) {
+    const replies = legalMoves(after, rules);
+    if (replies.some((r) => inCheck(makeMove(after, r, rules), us, rules))) return ' It leaves your king open to the third palm strike.';
+  }
+  if (rules.ascend) {
+    const k = after.board.findIndex((x) => x?.c === them && x.k === 'k');
+    const far = them === 'w' ? 0 : 7;
+    if (k >= 0 && Math.abs((k >> 3) - far) <= 2) return ` The ${them === 'w' ? 'white' : 'black'} king is close to ascending.`;
+  }
+  if (rules.mustCapture && legalMoves(after, rules).every((r) => r.captured)) return ' It forces a capture on your opponent, which is what they want here.';
+  return '';
+}
+
+/** A strong move that comes from the path's own rules. */
+function specialNote(pos: Pos, m: VMove, rules: Rules): string {
+  if (m.vatican) return ' Il Vaticano was there to be played.';
+  if (rules.forcedEp && m.ep) return '';
+  if (rules.ascend && m.piece === 'k' && Math.max(Math.abs((m.to >> 3) - (m.from >> 3)), Math.abs((m.to & 7) - (m.from & 7))) === 2) return ' The king may stride two squares on this path.';
+  if (rules.devour && m.captured && m.piece !== 'k' && VALUE[m.captured] > VALUE[m.piece]) return ` Devouring the ${NAME[m.captured]} turns the ${NAME[m.piece]} into one.`;
+  if (rules.checksToWin && inCheck(makeMove(pos, m, rules), m.color === 'w' ? 'b' : 'w', rules)) return ' Every check lands a palm strike here.';
+  return '';
+}
 
 const same = (a: VMove, b: VMove) => a.from === b.from && a.to === b.to && (a.promotion ?? '') === (b.promotion ?? '') && !!a.vatican === !!b.vatican;
 
@@ -123,16 +159,16 @@ class HeresyReview {
       const g = grade(before, after, playedBest, legal.length === 1);
       const bestSan = !playedBest && best.move ? san(pos, best.move, rules, legal) : null;
       const better = bestSan ? ` Stronger was ${bestSan} (${scoreText(before)}).` : '';
-      // The rule behind the damage, when the board alone won't show it.
-      const shrank = rules.devour && m.captured && m.piece !== 'k' && VALUE[m.captured] < VALUE[m.piece];
-      const why = shrank && isBad(g.verdict) ? ` The ${NAME[m.piece]} devoured a ${NAME[m.captured!]} and became one.` : '';
+      const why = isBad(g.verdict) ? ruleNote(pos, this.positions[i + 1], m, rules) : '';
+      // The engine's choice used a rule of the path that is easy to forget.
+      const special = !playedBest && best.move ? specialNote(pos, best.move, rules) : '';
       const label = LABEL[g.verdict];
       const comment =
         g.verdict === 'best' ? 'The Heavenly move: the Elder would play it too.'
           : g.verdict === 'forced' ? 'The only legal path.'
-            : g.verdict === 'excellent' || g.verdict === 'good' ? `${label}.${better}`
-              : g.verdict === 'miss' ? `A winning chance slipped away: ${scoreText(before)} → ${scoreText(after)}.${why}${better}`
-                : `${label}: ${scoreText(before)} → ${scoreText(after)}.${why}${better}`;
+            : g.verdict === 'excellent' || g.verdict === 'good' ? `${label}.${better}${special}`
+              : g.verdict === 'miss' ? `A winning chance slipped away: ${scoreText(before)} → ${scoreText(after)}.${why}${better}${special}`
+                : `${label}: ${scoreText(before)} → ${scoreText(after)}.${why}${better}${special}`;
       out.push({
         ply: i + 1,
         color: m.color,

@@ -43,7 +43,7 @@ function bell(t: number, freq: number, gain: number, dur = 1.2) {
   }
 }
 
-export type Fx = 'move' | 'capture' | 'castle' | 'check' | 'win' | 'lose' | 'draw' | 'error' | 'start';
+export type Fx = 'move' | 'capture' | 'castle' | 'check' | 'win' | 'lose' | 'draw' | 'error' | 'start' | 'tick';
 
 const SOUNDS: Record<Fx, () => void> = {
   move: () => knock(0, 900, 0.9),
@@ -55,6 +55,7 @@ const SOUNDS: Record<Fx, () => void> = {
   draw: () => { bell(0, 440, 0.13); bell(0.25, 440, 0.1, 1.6); },
   error: () => knock(0, 220, 0.6, 0.12),
   start: () => bell(0, 196, 0.16, 2.5),
+  tick: () => knock(0, 1700, 0.35, 0.035),
 };
 
 const HAPTICS: Partial<Record<Fx, number[]>> = {
@@ -65,6 +66,7 @@ const HAPTICS: Partial<Record<Fx, number[]>> = {
   win: [100, 50, 100, 50, 150],
   lose: [200],
   error: [10, 20, 10],
+  tick: [8],
 };
 
 export function play(fx: Fx, opts: { sound: boolean; haptics: boolean }) {

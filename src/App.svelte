@@ -3,7 +3,10 @@
   import { Chess } from 'chess.js';
   import Board from './lib/Board.svelte';
   import { cultivation } from './lib/cultivation.svelte';
-  import { lastUnfinished } from './lib/db';
+  import { lastUnfinished, listGames } from './lib/db';
+  import { play as playFx } from './lib/fx';
+  import { importPgnText, readGameLink } from './lib/share';
+  import { EMOTES } from './lib/lan';
   import EvalBar from './lib/EvalBar.svelte';
   import { LEVEL_NAMES } from './lib/engine';
   import { game, type Color } from './lib/game.svelte';
@@ -59,6 +62,22 @@
   });
 
   $effect(() => keepAwake(settings.keepAwake && game.active && !game.over && !game.study));
+  $effect(() => {
+    document.documentElement.classList.toggle('big-board', settings.bigBoard);
+  });
+
+  // A short first-visit tour, three cards in the panel; it never covers the board.
+  const TOUR = [
+    { hz: '弈', title: 'Choose your duel', text: 'The Play tab sets up a match: the sect at eight strengths, a friend on this device, or a LAN duel with no server.' },
+    { hz: '鉴', title: 'Learn from the Elder', text: 'When a game ends, 鉴 Review walks you through it and stops at the turning points. Your mistakes become heart demons to face in the Archive.' },
+    { hz: '境', title: 'Wander the realms', text: 'Tap the realm at the top to change the scenery. Settings holds sound, the 3D board, premoves and more.' },
+  ];
+  let tourStep = $state(0);
+  let saluting = $state(false);
+  const touring = $derived(!settings.toured && ready && !game.active);
+  function endTour() {
+    settings.toured = true;
+  }
 
   // Full view for the flat board: the stage fills the screen and the page underneath can't scroll.
   let focus = $state(false);
@@ -220,8 +239,38 @@
 
   let replyNote = $state('');
 
+  /** A game shared as a link (#pgn=…): kept in the archive and opened for the Elder's review. */
+  async function openSharedGame(code: string) {
+    history.replaceState(null, '', location.pathname);
+    try {
+      const [rec] = await importPgnText(await readGameLink(code), 'shared with you');
+      if (!rec) throw new Error('empty');
+      review.endWalk();
+      game.leaveLan();
+      game.resume(rec, true);
+      tab = 'moves';
+      if (rec.moves >= 2) startReview();
+      note = { text: `A shared game: ${rec.white} vs ${rec.black}. It is in your archive now.` };
+    } catch {
+      note = { text: 'That game link is damaged or cut short, so the game could not be read.' };
+    }
+  }
+
+  /** A line under the board about what just happened (a match picked back up, a shared game). */
+  let note = $state<{ text: string; play?: boolean } | null>(null);
+  $effect(() => {
+    if (!note) return;
+    const t = setTimeout(() => (note = null), 9000);
+    return () => clearTimeout(t);
+  });
+
   /** Pick up an invite link (#join=…) or a reply link (#reply=…), including in an already-open tab. */
   function readInvite() {
+    const shared = location.hash.match(/^#pgn=(.+)$/);
+    if (shared) {
+      openSharedGame(shared[1]);
+      return true;
+    }
     heresy = location.hash.startsWith('#/heresy');
     heresyJoin = location.hash.match(/^#\/heresy\?join=(.+)$/)?.[1] ?? '';
     const m = location.hash.match(/#join=(.+)$/);
@@ -252,9 +301,14 @@
   onMount(async () => {
     const m = readInvite();
     addEventListener('hashchange', readInvite);
+    // Someone who has played here before doesn't need the welcome tour.
+    if (!settings.toured && (await listGames()).length) settings.toured = true;
     const saved = await lastUnfinished();
-    if (saved && !m) game.resume(saved);
-    else game.idle();
+    if (saved && !m) {
+      game.resume(saved);
+      const who = saved.mode === 'ai' ? `your duel with the ${LEVEL_NAMES[(saved.level ?? 1) - 1]}` : 'your match on this device';
+      note = { text: `Picking up ${who} at move ${Math.floor(saved.moves / 2) + 1}.`, play: true };
+    } else if (!m) game.idle();
     ready = true;
   });
 
@@ -316,6 +370,27 @@
     game.newGame({ mode: game.mode, color: game.mode === 'ai' ? (game.you === 'w' ? 'b' : 'w') : undefined, level: settings.level, rules: game.rules });
   }
 
+  let lastTick = 0;
+  $effect(() => {
+    if (!game.clockRunning) return;
+    const side = game.turn;
+    if (game.mode !== 'local' && side !== game.you) return;
+    const s = Math.ceil(game.remaining(side) / 1000);
+    if (s > 0 && s <= 10 && s !== lastTick) {
+      lastTick = s;
+      untrack(() => playFx('tick', settings));
+    }
+  });
+
+  /** Each move read out for screen readers, as it is played. */
+  const spokenMove = $derived.by(() => {
+    const m = game.lastMove;
+    if (!m || !game.active || game.viewPly !== null) return '';
+    const who = m.color === 'w' ? 'White' : 'Black';
+    return `${who} played ${m.san}${game.over ? `. ${verdict}, ${game.reason}` : ''}`;
+  });
+
+
   function clockText(ms: number) {
     const s = Math.ceil(ms / 1000);
     if (ms < 10_000) return (Math.ceil(ms / 100) / 10).toFixed(1);
@@ -373,6 +448,9 @@
         <div class="player" class:active={game.active && !game.over && game.turn === c && game.viewPly === null}>
           <span class="swatch" class:black={c === 'b'}></span>
           <span class="pname">{nameFor(c)}</span>
+          {#if game.emote && game.mode === 'lan' && (game.emote.from === 'you') === (c === game.you)}
+            {#key game.emote.key}<span class="emote" role="status">{game.emote.text}</span>{/key}
+          {/if}
           {#if game.thinking && game.turn === c}<span class="think">meditating<i>.</i><i>.</i><i>.</i></span>{/if}
           <span class="caps">
             {#each caps as p}<img src={pieceImages(settings.pieceSet)[(c === 'w' ? 'b' : 'w') + p]} alt={p} class:rim={settings.outlines && c === 'w'} />{/each}
@@ -380,7 +458,7 @@
           </span>
           {#if game.active && game.rules.clock}
             {@const ms = game.remaining(c)}
-            <span class="clock" class:run={game.clockRunning && game.turn === c} class:low={ms < 20_000} title="Time left">{clockText(ms)}</span>
+            <span class="clock" class:run={game.clockRunning && game.turn === c} class:low={ms < 20_000} class:urgent={ms < 10_000} title="Time left">{clockText(ms)}</span>
           {/if}
         </div>
       {/snippet}
@@ -438,6 +516,9 @@
           pieceSet={settings.pieceSet}
           legalFrom={view.legal}
           onmove={view.move}
+          premovable={trials.active || review.retry ? null : game.premovable}
+          premove={trials.active || review.retry ? null : game.premove}
+          onpremove={(m) => game.setPremove(m)}
         />
         {/if}
         {#if game.viewPly !== null && !review.walking}
@@ -450,6 +531,14 @@
       </div>
       {@render bar(bottom)}
 
+      <p class="sr" aria-live="polite">{spokenMove}</p>
+      {#if note}
+        <p class="reply-note" role="status">
+          {note.text}
+          {#if note.play}<button class="link" onclick={() => { note = null; showPanel('play'); }}>Start a new one</button>{/if}
+          <button class="link" onclick={() => (note = null)}>Dismiss</button>
+        </p>
+      {/if}
       {#if replyNote}
         <p class="reply-note" role="status">{replyNote} <button class="link" onclick={() => (replyNote = '')}>Dismiss</button></p>
       {/if}
@@ -467,7 +556,7 @@
           {#if !game.over && game.mode !== 'lan'}<button class="primary" onclick={() => { review.endWalk(); review.close(); game.play(); }}>▶ Resume this match</button>{/if}
         {:else if game.active && game.mode !== 'lan' && !review.walking}
           {#if game.rules.undo}<button onclick={() => game.undo()} disabled={!game.history.length}>↶ Undo</button>{/if}
-          {#if game.rules.hints}<button onclick={() => game.askHint()} disabled={!game.movable}>✦ Hint</button>{/if}
+          {#if game.rules.hints}<button onclick={() => game.askHint()} disabled={!game.movable || game.hinting}>{game.hinting ? '✦ Pondering…' : '✦ Hint'}</button>{/if}
         {/if}
         {#if game.canFlip}<button onclick={() => game.flip()} disabled={veiled}>⇅ Flip</button>{/if}
         {#if focus || full3d}
@@ -484,6 +573,14 @@
           <button class="primary" onclick={() => game.answerDraw(true)}>Accept draw</button>
           <button onclick={() => game.answerDraw(false)}>Decline</button>
         {:else}
+          <span class="salute">
+            <button onclick={() => (saluting = !saluting)} disabled={game.linkState !== 'open'} aria-expanded={saluting} aria-label="Send a salute" title="Send a salute">☺</button>
+            {#if saluting}
+              <span class="salutes" role="menu">
+                {#each EMOTES as e}<button role="menuitem" onclick={() => { saluting = false; game.sendEmote(e); }}>{e}</button>{/each}
+              </span>
+            {/if}
+          </span>
           <button onclick={() => game.offerDraw()} disabled={game.over || game.drawOffer === 'sent' || game.linkState !== 'open'}>
             {game.drawOffer === 'sent' ? 'Draw offered' : '½ Draw'}
           </button>
@@ -501,6 +598,21 @@
         {/each}
       </nav>
       <div class="content">
+        {#if touring}
+          {@const t = TOUR[tourStep]}
+          <div class="tour" role="note" aria-label="Welcome tour, card {tourStep + 1} of {TOUR.length}">
+            <span class="hz">{t.hz}</span>
+            <div>
+              <b>{t.title}</b>
+              <p>{t.text}</p>
+              <div class="tour-row">
+                <span class="dots" aria-hidden="true">{#each TOUR as _, i}<i class:on={i === tourStep}></i>{/each}</span>
+                <button class="link" onclick={endTour}>Skip</button>
+                {#if tourStep < TOUR.length - 1}<button class="primary" onclick={() => tourStep++}>Next</button>{:else}<button class="primary" onclick={endTour}>Begin</button>{/if}
+              </div>
+            </div>
+          </div>
+        {/if}
         {#if tab === 'play'}<PlayPanel {joinCode} />
         {:else if tab === 'moves'}<MovesPanel />
         {:else if tab === 'archive'}<ArchivePanel onopen={() => (tab = 'moves')} onreview={() => { tab = 'moves'; startReview(); }} />
@@ -693,6 +805,9 @@
   }
   .clock.run { background: var(--accent); color: var(--accent-ink); }
   .clock.low.run { background: #c0392b; color: #fff; }
+  .clock.urgent.run { animation: urgent 1s ease-in-out infinite; }
+  @keyframes urgent { 50% { box-shadow: 0 0 0 4px rgb(192 57 43 / 0.45); } }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
   .reply-note {
     margin: 0.2rem 0 0;
     padding: 0.5rem 0.8rem;
@@ -705,6 +820,10 @@
   .link:focus-visible { outline: 2px solid var(--accent); }
   .controls { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: center; padding-top: 0.3rem; }
   .controls button { flex: 1 1 auto; }
+  .salute { position: relative; display: flex; flex: 0 0 auto; }
+  .salutes { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 20; display: grid; grid-template-columns: repeat(2, max-content); gap: 0.3rem; padding: 0.4rem; border-radius: 10px; background: var(--panel); border: 1px solid var(--panel-border); backdrop-filter: blur(12px); box-shadow: 0 8px 30px rgb(0 0 0 / 0.35); }
+  .salutes button { font-size: 0.8rem; padding: 0.3rem 0.55rem; white-space: nowrap; }
+  .emote { font-size: 0.8rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--accent); color: var(--accent-ink); white-space: nowrap; animation: rise 0.3s, fade 0.4s 2.6s reverse forwards; }
 
   .panel {
     background: var(--panel);
@@ -732,6 +851,15 @@
   nav .hz { font-family: 'Ma Shan Zheng', serif; font-size: 1.25rem; line-height: 1; }
   nav button.on .hz { color: var(--accent); }
   .content { padding: 1rem; }
+  .tour { display: flex; gap: 0.7rem; padding: 0.7rem 0.8rem; margin-bottom: 0.9rem; border-radius: 12px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); animation: fade 0.4s; }
+  .tour .hz { font-family: 'Ma Shan Zheng', serif; font-size: 1.8rem; line-height: 1; color: var(--accent); }
+  .tour b { font: 600 0.9rem 'Cinzel', serif; }
+  .tour p { margin: 0.25rem 0 0.5rem; font-size: 0.82rem; color: var(--muted); }
+  .tour-row { display: flex; align-items: center; gap: 0.7rem; justify-content: flex-end; }
+  .tour-row .primary { padding: 0.3rem 0.9rem; font-size: 0.8rem; }
+  .dots { margin-right: auto; display: flex; gap: 0.3rem; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--panel-border); }
+  .dots i.on { background: var(--accent); }
 
   footer { text-align: center; font-size: 0.72rem; color: var(--muted); padding: 0.8rem 0 1.2rem; }
   footer a { color: inherit; }

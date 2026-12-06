@@ -1,8 +1,8 @@
 import { Chess, type Move, type Square } from 'chess.js';
 import { saveGame, type Clocks, type GameRecord, type Mode, type Result, type Rules } from './db';
-import { bestMove, cancelEngine, LEVEL_NAMES } from './engine';
+import { analyse, bestMove, cancelEngine, LEVEL_NAMES, stopAnalysis } from './engine';
 import { play, type Fx } from './fx';
-import { forgetRival as forgetSavedRival, LanLink, rememberRival, rivals as savedRivals, type LanMessage, type LinkState, type Rival } from './lan';
+import { EMOTES, forgetRival as forgetSavedRival, LanLink, rememberRival, rivals as savedRivals, type LanMessage, type LinkState, type Rival } from './lan';
 import { randomName } from './names';
 import { applyRealm, randomRealm, realmById, type Realm } from './realms';
 import { settings } from './settings.svelte';
@@ -16,6 +16,8 @@ export interface NewGameOptions {
   level?: number;
   realm?: string;
   rules?: Rules;
+  /** Start from these moves (SAN, space-separated), e.g. to practise an opening. */
+  from?: string;
 }
 
 const uid = (): string => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36));
@@ -40,7 +42,11 @@ class Game {
   result = $state<Result>('*');
   reason = $state('');
   thinking = $state(false);
+  /** A hint is being worked out. */
+  hinting = $state(false);
   hint = $state<{ from: string; to: string } | null>(null);
+  /** Your move queued while the opponent thinks; played the moment it is your turn, if legal. */
+  premove = $state<{ from: string; to: string } | null>(null);
   /** Ply being reviewed in the move list; null = live position. */
   viewPly = $state<number | null>(null);
   orientation = $state<Color>('w');
@@ -59,6 +65,8 @@ class Game {
   opponent = $state('');
   drawOffer = $state<'none' | 'sent' | 'received'>('none');
   rematchOffer = $state<'none' | 'sent' | 'received'>('none');
+  /** The last salute sent or received in a LAN duel, shown briefly by the sender's name. */
+  emote = $state<{ text: string; from: 'you' | 'them'; key: number } | null>(null);
   /** Rivals this device has duelled before; they can join with a single link. */
   rivals = $state<Rival[]>(savedRivals());
   /** The open invite is for a remembered rival, so no reply code is coming. */
@@ -94,7 +102,7 @@ class Game {
     this.thinking = false;
     this.result = '*';
     this.reason = '';
-    this.hint = null;
+    this.dropHint();
     this.viewPly = null;
     this.orientation = 'w';
     this.pickRealm();
@@ -118,12 +126,15 @@ class Game {
     this.startedAt = Date.now();
     this.result = '*';
     this.reason = '';
-    this.hint = null;
+    this.dropHint();
     this.viewPly = null;
     this.drawOffer = 'none';
     this.rematchOffer = 'none';
     this.pickRealm(opts.realm);
     this.writeHeaders();
+    for (const san of opts.from?.split(' ').filter(Boolean) ?? []) {
+      try { this.chess.move(san); } catch { break; }
+    }
     this.sync();
     this.fx('start');
     this.persist();
@@ -166,7 +177,7 @@ class Game {
     this.result = rec.result;
     this.reason = rec.reason ?? '';
     this.viewPly = null;
-    this.hint = null;
+    this.dropHint();
     this.setRealm(settings.realm === 'random' ? rec.realm : settings.realm);
     this.sync();
     this.maybeEngine();
@@ -177,7 +188,7 @@ class Game {
     if (!this.study) return;
     this.study = false;
     this.viewPly = null;
-    this.hint = null;
+    this.dropHint();
     this.turnStart = Date.now();
     this.maybeEngine();
   }
@@ -248,6 +259,39 @@ class Game {
     return this.turn === this.you ? this.you : null;
   }
 
+  /** Whose move may be queued now: yours, while the opponent is to move. */
+  get premovable(): Color | null {
+    if (!settings.premoves || !this.active || this.study || this.over || this.viewPly !== null || this.mode === 'local' || !this.you) return null;
+    if (this.mode === 'lan' && this.linkState !== 'open') return null;
+    return this.turn !== this.you ? this.you : null;
+  }
+
+  setPremove(m: { from: string; to: string } | null) {
+    this.premove = m && this.premovable ? m : null;
+  }
+
+  /** Play the queued move if the position allows it; drop it either way. */
+  private playPremove() {
+    const p = this.premove;
+    this.premove = null;
+    if (!p || !this.movable) return;
+    const ok = this.chess.moves({ square: p.from as Square, verbose: true }).some((m) => m.to === p.to);
+    if (ok) this.tryMove(p.from, p.to);
+  }
+
+  /** Play a move typed as SAN ("Nf3", "exd5", "O-O") or coordinates ("g1f3"). */
+  typeMove(text: string): boolean {
+    const t = text.trim().replace(/[+#!?]+$/, '').replace(/^0-0-0$/, 'O-O-O').replace(/^0-0$/, 'O-O');
+    if (!t || !this.movable) return false;
+    const coords = t.toLowerCase().replace(/[-x]/g, '');
+    const all = this.chess.moves({ verbose: true });
+    const plain = (x: Move) => x.san.replace(/[+#]/g, '');
+    // Exact SAN first; on a phone keyboard "nf3" means Nf3 when nothing else reads that way.
+    const loose = all.filter((x) => plain(x).toLowerCase() === t.toLowerCase());
+    const m = all.find((x) => plain(x) === t || x.lan === coords) ?? (loose.length === 1 ? loose[0] : undefined);
+    return m ? this.tryMove(m.from, m.to, m.promotion) : false;
+  }
+
   legalFrom(square: string): Move[] {
     return this.chess.moves({ square: square as Square, verbose: true });
   }
@@ -268,7 +312,10 @@ class Game {
   }
 
   private after(m: Move) {
+    // A queued premove survives the opponent's move; it is what this is for.
     this.hint = null;
+    if (this.hinting) stopAnalysis('hint');
+    this.hinting = false;
     this.drawOffer = 'none';
     this.punchClock(m.color as Color);
     this.sync();
@@ -279,6 +326,8 @@ class Game {
     else this.fx(m.captured ? 'capture' : 'move');
     if (this.mode === 'local' && this.rules.flip && !this.over) this.orientation = this.turn;
     this.persist();
+    if (this.over) this.premove = null;
+    else if (this.premove && this.turn === this.you) queueMicrotask(() => this.playPremove());
   }
 
   /** true/false for the local player, null when it's not their game (pass-and-play) or undecided. */
@@ -321,17 +370,29 @@ class Game {
     this.after(m);
   }
 
+  /** Hints think on their own worker, so an unused one never holds up the opponent's reply. */
   async askHint() {
     if (!this.movable || this.mode === 'lan' || !this.rules.hints) return;
     const fen = this.fen;
-    const res = await bestMove(fen, 6);
-    if (fen === this.fen) this.hint = { from: res.from, to: res.to };
+    this.hinting = true;
+    const res = await analyse(fen, { depth: 6, ms: 1500 }, 'hint');
+    if (fen !== this.fen) return;
+    this.hinting = false;
+    if (res.from) this.hint = { from: res.from, to: res.to };
+  }
+
+  private dropHint() {
+    this.premove = null;
+    this.hint = null;
+    if (this.hinting) stopAnalysis('hint');
+    this.hinting = false;
   }
 
   undo() {
     if (!this.active || this.mode === 'lan' || !this.rules.undo || this.history.length === 0) return;
     cancelEngine();
     this.thinking = false;
+    this.dropHint();
     this.chess.undo();
     // Against the sect, take back the reply too so it is your move again.
     if (this.mode === 'ai' && this.chess.turn() !== this.you && this.chess.history().length > 0) this.chess.undo();
@@ -339,7 +400,7 @@ class Game {
     this.reason = '';
     this.chess.setHeader('Result', '*');
     this.chess.removeHeader('Termination');
-    this.hint = null;
+    this.dropHint();
     this.viewPly = null;
     this.turnStart = Date.now();
     this.sync();
@@ -641,6 +702,7 @@ class Game {
         else if (this.isHost) this.startRematch();
         break;
       case 'emote':
+        if (EMOTES.includes(m.text)) this.showEmote(m.text, 'them');
         break;
     }
   }
@@ -656,6 +718,18 @@ class Game {
     this.link?.send({ t: 'hi', name: settings.name, auto: true });
     this.writeHeaders();
     this.persist();
+  }
+
+  sendEmote(text: string) {
+    if (this.mode !== 'lan' || this.linkState !== 'open' || !EMOTES.includes(text)) return;
+    this.link?.send({ t: 'emote', text });
+    this.showEmote(text, 'you');
+  }
+
+  private showEmote(text: string, from: 'you' | 'them') {
+    const key = Date.now();
+    this.emote = { text, from, key };
+    setTimeout(() => { if (this.emote?.key === key) this.emote = null; }, 3000);
   }
 
   offerRematch() {

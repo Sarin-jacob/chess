@@ -69,6 +69,22 @@ function heavyMaterial(fen: string) {
 
 const moveNo = (ply: number) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '…'}`;
 
+// Your accuracy in each reviewed game, for the progress chart in the archive.
+const ACC_KEY = 'nine-peaks-accuracy';
+export function accuracyLog(): { id: string; at: number; acc: number }[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(ACC_KEY) ?? '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+function keepAccuracy(id: string, acc: number) {
+  const list = accuracyLog().filter((x) => x.id !== id);
+  list.push({ id, at: Date.now(), acc: Math.round(acc) });
+  try { localStorage.setItem(ACC_KEY, JSON.stringify(list.slice(-120))); } catch { /* storage blocked */ }
+}
+
 class Review {
   /** Which game (id + length) the results belong to. */
   key = $state('');
@@ -147,6 +163,7 @@ class Review {
     if (run !== this.run) return;
     stopAnalysis('review');
     this.newDemons = this.summonDemons(fens, meta);
+    if (you) keepAccuracy(meta.id, this.accuracy[you]);
     this.counsel(history, fens, you, result);
     this.status = 'done';
   }
