@@ -353,13 +353,13 @@
 <div class="app">
   <header>
     <div class="brand">
-      <span class="seal" title="棋 — Chess">棋</span>
+      <span class="seal" title="棋: Chess">棋</span>
       <div>
         <h1>Chess</h1>
         <p>of the Nine Peaks</p>
       </div>
     </div>
-    <button class="realm-tag" onclick={realmTap} title="{game.realm.hanzi} — {game.realm.meaning}. Change realm">
+    <button class="realm-tag" onclick={realmTap} title="{game.realm.hanzi}: {game.realm.meaning}. Change realm">
       <span class="hz">{game.realm.hanzi}</span>
       <span><b>{game.realm.name}</b><small>“{game.realm.meaning}” · {game.realm.season}{settings.realm === 'random' ? ' · wandering' : ''}</small></span>
     </button>
@@ -495,7 +495,7 @@
     <aside class="panel" bind:this={panelEl}>
       <nav>
         {#each TABS as t}
-          <button class:on={tab === t.id} onclick={() => (tab = t.id)} title="{t.hz} — {t.label}">
+          <button class:on={tab === t.id} onclick={() => (tab = t.id)} title="{t.hz}: {t.label}">
             <span class="hz">{t.hz}</span>{t.label}
           </button>
         {/each}
@@ -519,7 +519,7 @@
   {@const glyph = game.youWon() === true ? ['勝', 'Victory'] : game.youWon() === false ? ['敗', 'Defeat'] : game.result === '1/2-1/2' ? ['和', 'Draw'] : ['終', 'The end']}
   <div class="over" role="dialog" aria-label="Match result">
     <div class="card">
-      <span class="hz" title="{glyph[0]} — {glyph[1]}">{glyph[0]}</span>
+      <span class="hz" title="{glyph[0]}: {glyph[1]}">{glyph[0]}</span>
       <h2>{verdict}</h2>
       <p>{game.result} · {game.reason}</p>
       {#if gain}

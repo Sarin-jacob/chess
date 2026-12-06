@@ -26,7 +26,7 @@
       <input bind:value={settings.name} oninput={() => (settings.nameAuto = false)} maxlength="24" />
       <button type="button" onclick={() => { settings.name = randomName(settings.name); settings.nameAuto = true; }} title="Draw a new random name">🎲</button>
     </span>
-    {#if settings.nameAuto}<small>Random name — it changes by itself if a LAN rival has the same one.</small>{/if}
+    {#if settings.nameAuto}<small>Random name. It changes by itself if a LAN rival has the same one.</small>{/if}
   </label>
   <div class="sets">
     <span><b>Pieces</b><small>{PIECE_SETS.find((p) => p.id === settings.pieceSet)?.hint}</small></span>

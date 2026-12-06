@@ -184,7 +184,7 @@
 
   <div class="realms" title="Victories per realm">
     {#each REALMS as r}
-      <div class="badge" class:conquered={stats.realmWins[r.id]} style:--c={r.vars['--accent']} title="{r.name} ({r.hanzi} — {r.meaning}): {stats.realmWins[r.id] ?? 0} victories">
+      <div class="badge" class:conquered={stats.realmWins[r.id]} style:--c={r.vars['--accent']} title="{r.name} ({r.hanzi}, {r.meaning}): {stats.realmWins[r.id] ?? 0} victories">
         <span class="hz">{r.hanzi}</span>
         <small>{stats.realmWins[r.id] ?? 0}</small>
       </div>

@@ -3,7 +3,7 @@
 <h1 align="center">Chess of the Nine Peaks</h1>
 
 <p align="center">
-  Offline-first chess with a murim / manhwa soul — duel across seven realms, from frozen peaks to an obsidian underworld.<br>
+  Offline-first chess with a murim / manhwa soul. Duel across seven realms, from frozen peaks to an obsidian underworld.<br>
   <a href="https://sarin-jacob.github.io/chess/"><b>▶ Play now</b></a>
 </p>
 
@@ -26,11 +26,11 @@
   By default the realm is **random every match** ("Wandering Fate"); pick one in *Realms* to stay there.
   Every Chinese glyph has an English label or tooltip, and there's a full glossary in *Settings*.
 - **Three ways to play**
-  - **Vs the Sect** — built-in engine in a Web Worker, eight ranks from *Outer Disciple* to *Martial Sovereign*.
-  - **Same device** — pass-and-play; the board can turn to face whoever moves (on by default on phones, off on desktop).
-  - **LAN duel** — two browsers talk directly over WebRTC. No server, no account: share an invite (QR / link / code, about 140 characters) and get the reply back by scanning its QR, clicking the reply link, or pasting it. Rivals you've met before join with just the link, with no reply at all. Draw offers, resignation and rematches (colours swap, new realm) included.
+  - **Vs the Sect**: built-in engine in a Web Worker, eight ranks from *Outer Disciple* to *Martial Sovereign*.
+  - **Same device**: pass-and-play; the board can turn to face whoever moves (on by default on phones, off on desktop).
+  - **LAN duel**: two browsers talk directly over WebRTC. No server, no account: share an invite (QR / link / code, about 140 characters) and get the reply back by scanning its QR, clicking the reply link, or pasting it. Rivals you've met before join with just the link, with no reply at all. Draw offers, resignation and rematches (colours swap, new realm) included.
 - **House rules and clocks.** Before a match pick a time control (untimed, bullet to 30 min, with increments) and whether hints and takebacks are allowed. Clocks are synced in LAN duels; in LAN each player always sits at the bottom of their own board.
-- **Optional 3D board.** Each realm carves its own set — ice and glacier glass, maple and walnut, temple gold and lava-veined basalt, porcelain and red lacquer, jade and bronze, moon-silver and obsidian, rose salt and sandstone — with fixed Player / Overhead / Low camera angles (`v` to switch) and a full-screen view.
+- **Optional 3D board.** Each realm carves its own set (ice and glacier glass, maple and walnut, temple gold and lava-veined basalt, porcelain and red lacquer, jade and bronze, moon-silver and obsidian, rose salt and sandstone) with fixed Player / Overhead / Low camera angles (`v` to switch) and a full-screen view.
 - **Three piece sets, in 2D and 3D.** Staunton, Minimal (flat geometric silhouettes) and Xiangqi discs (lacquered discs with brushed 王 后 车 象 马 兵/卒 glyphs that face their owner). Pick one in Settings.
 - **Your archive, in your browser.** Every game is saved to IndexedDB as you play: resume unfinished matches, open any game (finished or not) to study or review it, see your win/loss record and which realms you've conquered, import/export PGN.
 - **Feels good to play.** Tap-to-move or drag-and-drop, legal-move hints, promotion picker, piece outlines that keep dark pieces visible on dark squares, right-click arrows and circles for planning (Shift/Alt change colour), synthesized wood-knock and temple-bell sounds, haptics on supported phones, keyboard review (← → ↑ ↓, `f` to flip).

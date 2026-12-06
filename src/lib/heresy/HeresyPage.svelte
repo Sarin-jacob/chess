@@ -308,11 +308,17 @@
     stage = 'setup';
   }
 
-  function reset() {
-    hreview.cancel();
+  /** Forget any reply the sect is still working on. */
+  function stopAi() {
     worker?.terminate();
     worker = null;
     seq++;
+    thinking = false;
+  }
+
+  function reset() {
+    hreview.cancel();
+    stopAi();
     pos = startPos(rules, formation);
     hist = [];
     result = null;
@@ -434,6 +440,7 @@
 
   function resign() {
     if (result || !hist.length) return;
+    stopAi();
     const loser = mode === 'local' ? pos.turn : you!;
     if (mode === 'lan') link?.send({ t: 'h-resign' });
     result = { winner: other(loser), reason: 'resignation' };
@@ -500,7 +507,7 @@
   <div class="mist" aria-hidden="true"></div>
 
   <header>
-    <button class="back" onclick={() => { if (stage === 'choose') return onexit(); leaveLan(); mode = mode === 'lan' ? 'ai' : mode; stage = 'choose'; }}>
+    <button class="back" onclick={() => { if (stage === 'choose') return onexit(); stopAi(); hreview.cancel(); leaveLan(); mode = mode === 'lan' ? 'ai' : mode; stage = 'choose'; }}>
       {stage === 'choose' ? '↩ Return to the orthodox path' : '↩ All paths'}
     </button>
     <div class="title">

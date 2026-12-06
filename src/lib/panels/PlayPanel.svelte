@@ -163,7 +163,7 @@
       copied = what;
       setTimeout(() => (copied = ''), 1500);
     } catch {
-      error = 'Clipboard blocked — select the text and copy it manually.';
+      error = 'Clipboard blocked. Select the text and copy it manually.';
     }
   }
 
@@ -326,7 +326,7 @@
     <details>
       <summary>How LAN duels work</summary>
       <p>
-        The two browsers talk directly over WebRTC — no server, no account. Both devices should be on the same network.
+        The two browsers talk directly over WebRTC, with no server and no account. Both devices should be on the same network.
         Codes are single-use; create a new invite if a connection drops. If devices can't find each other, try
         enabling the public STUN helper in Settings. After your first duel, each device remembers the other, so
         next time the host can invite you by name and the link alone connects you.

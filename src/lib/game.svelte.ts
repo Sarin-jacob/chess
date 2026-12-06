@@ -144,6 +144,8 @@ class Game {
   /** Pick a saved game back up; with `study`, only to look at it until `play()` is called. */
   resume(rec: GameRecord, study = false) {
     cancelEngine();
+    // The engine may have been mid-thought in the game being left; that thought is gone.
+    this.thinking = false;
     this.chess = new Chess();
     try {
       this.chess.loadPgn(rec.pgn);
@@ -564,6 +566,7 @@ class Game {
       case 'hello': {
         // Guest adopts the host's game and realm.
         cancelEngine();
+        this.thinking = false;
         this.chess = new Chess();
         try { if (m.pgn) this.chess.loadPgn(m.pgn); } catch { /* fresh board */ }
         this.active = true;

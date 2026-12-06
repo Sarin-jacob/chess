@@ -47,7 +47,7 @@
     {#key i}
       <blockquote>
         <p>“{SAYINGS[i][0]}”</p>
-        <cite>— {SAYINGS[i][1]}</cite>
+        <cite>{SAYINGS[i][1]}</cite>
       </blockquote>
     {/key}
     {#if waiting}
